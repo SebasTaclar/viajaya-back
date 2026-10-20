@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { Logger } from '../../shared/Logger';
 import { AppError, ValidationError } from '../../shared/exceptions';
+import { normalizePhoneE164 } from '../../shared/phoneUtils';
 
 const TIMEOUT_MS = 15000;
 
@@ -63,12 +64,27 @@ export class TextBeeService {
       throw new ValidationError('message is required');
     }
 
-    this.logger.info(`Sending SMS to ${recipients.length} recipient(s)`);
+    const normalizedRecipients: string[] = [];
+    for (const recipient of recipients) {
+      const normalized = normalizePhoneE164(recipient);
+      if (normalized) {
+        normalizedRecipients.push(normalized);
+      } else {
+        this.logger.logWarning(
+          `SMS skipped: recipient "${recipient}" is not a valid E.164 phone number`
+        );
+      }
+    }
+    if (normalizedRecipients.length === 0) {
+      throw new ValidationError('No valid recipients in E.164 format');
+    }
+
+    this.logger.info(`Sending SMS to ${normalizedRecipients.length} recipient(s)`);
 
     try {
       const response = await axios.post(
         `${baseUrl}/gateway/send-sms`,
-        { deviceId, recipients, message },
+        { deviceId, recipients: normalizedRecipients, message },
         {
           headers: {
             'x-api-key': apiKey,
@@ -78,10 +94,12 @@ export class TextBeeService {
         }
       );
 
-      this.logger.info(`SMS sent successfully (${response.status})`);
+      this.logger.info(
+        `SMS sent successfully (${response.status}) batch=${JSON.stringify(response.data)}`
+      );
       return {
         success: true,
-        recipients,
+        recipients: normalizedRecipients,
         response: response.data,
       };
     } catch (error) {

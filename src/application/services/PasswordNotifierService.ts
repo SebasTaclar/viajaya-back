@@ -34,8 +34,11 @@ export class PasswordNotifierService {
    * Envía la clave por SMS al celular indicado. Lanza error si el envío falla.
    */
   async send(phone: string, name: string, password: string): Promise<void> {
-    await this.textBeeService.sendSms([phone], this.buildMessage(name, password));
-    this.logger.logInfo(`Password SMS notification sent to ${phone}`);
+    const result = await this.textBeeService.sendSms(
+      [phone],
+      this.buildMessage(name, password)
+    );
+    this.logger.logInfo(`Password SMS notification sent to ${result.recipients.join(', ')}`);
   }
 
   /**
