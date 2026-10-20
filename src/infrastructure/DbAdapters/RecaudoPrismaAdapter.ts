@@ -1,6 +1,6 @@
 import { getPrismaClient } from '../../config/PrismaClient';
 import { IRecaudoDataSource } from '../../domain/interfaces/IRecaudoDataSource';
-import { Recaudo } from '@prisma/client';
+import { Recaudo, Prisma } from '@prisma/client';
 
 export class RecaudoPrismaAdapter implements IRecaudoDataSource {
   private prisma = getPrismaClient();
@@ -38,20 +38,22 @@ export class RecaudoPrismaAdapter implements IRecaudoDataSource {
     return this.getAll(page, limit, clientId);
   }
 
-  async create(data: { clientId: number; fecha?: Date; valor: number }): Promise<Recaudo> {
+  async create(data: { clientId: number; fecha?: Date; valor: number; data?: Prisma.InputJsonValue }): Promise<Recaudo> {
     return await this.prisma.recaudo.create({
       data: {
         clientId: data.clientId,
         fecha: data.fecha || new Date(),
         valor: data.valor,
+        data: data.data,
       },
     });
   }
 
-  async update(id: number, data: { fecha?: Date; valor?: number }): Promise<Recaudo> {
-    const updateData: { fecha?: Date; valor?: number } = {};
+  async update(id: number, data: { fecha?: Date; valor?: number; data?: Prisma.InputJsonValue }): Promise<Recaudo> {
+    const updateData: { fecha?: Date; valor?: number; data?: Prisma.InputJsonValue } = {};
     if (data.fecha !== undefined) updateData.fecha = data.fecha;
     if (data.valor !== undefined) updateData.valor = data.valor;
+    if (data.data !== undefined) updateData.data = data.data;
 
     return await this.prisma.recaudo.update({
       where: { id },

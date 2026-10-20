@@ -2,7 +2,7 @@ import { NotFoundError, ValidationError } from '../../shared/exceptions';
 import { Logger } from '../../shared/Logger';
 import { IRecaudoDataSource } from '../../domain/interfaces/IRecaudoDataSource';
 import { IClientDataSource } from '../../domain/interfaces/IClientDataSource';
-import { Recaudo } from '@prisma/client';
+import { Recaudo, Prisma } from '@prisma/client';
 import { AuditService } from './AuditService';
 import {
   AUDIT_ACTIONS,
@@ -16,11 +16,13 @@ export interface RecaudoRequest {
   clientId: number;
   fecha?: string;
   valor: number;
+  data?: Prisma.InputJsonValue;
 }
 
 export interface UpdateRecaudoRequest {
   fecha?: string;
   valor?: number;
+  data?: Prisma.InputJsonValue;
 }
 
 export interface RecaudoResponse {
@@ -28,6 +30,7 @@ export interface RecaudoResponse {
   clientId: number;
   fecha: Date;
   valor: number;
+  data?: Prisma.JsonValue;
   createdAt: Date;
   updatedAt: Date;
   client?: { id: number; name: string; cedula: string } | null;
@@ -43,6 +46,7 @@ function toRecaudoResponse(recaudo: Recaudo): RecaudoResponse {
     clientId: withClient.clientId,
     fecha: withClient.fecha,
     valor: Number(withClient.valor),
+    data: withClient.data,
     createdAt: withClient.createdAt,
     updatedAt: withClient.updatedAt,
     client: withClient.client
@@ -165,6 +169,7 @@ export class RecaudoService {
       clientId: data.clientId,
       fecha: data.fecha ? new Date(data.fecha) : undefined,
       valor: data.valor,
+      data: data.data,
     });
 
     this.logger.info(`Recaudo created with ID: ${recaudo.id}`);
@@ -193,6 +198,7 @@ export class RecaudoService {
     const recaudo = await this.recaudoDataSource.update(id, {
       fecha: data.fecha ? new Date(data.fecha) : undefined,
       valor: data.valor,
+      data: data.data,
     });
 
     await this.recordRecaudoChange(AUDIT_ACTIONS.UPDATE, id, actor, {

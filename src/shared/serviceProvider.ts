@@ -7,7 +7,6 @@ import { PurchaseService } from '../application/services/PurchaseService';
 import { CleanupService } from '../application/services/CleanupService';
 import { ClientService } from '../application/services/ClientService';
 import { RecaudoService } from '../application/services/RecaudoService';
-import { DashboardService } from '../application/services/DashboardService';
 import { EventService } from '../application/services/EventService';
 import { DocumentService } from '../application/services/DocumentService';
 import { AuditService } from '../application/services/AuditService';
@@ -125,12 +124,6 @@ export class ServiceProvider {
     return new RecaudoService(logger, recaudoDataSource, clientDataSource, auditService);
   }
 
-  static getDashboardService(logger: Logger): DashboardService {
-    const clientDataSource = this.getClientDataSource();
-    const recaudoDataSource = this.getRecaudoDataSource();
-    return new DashboardService(logger, clientDataSource, recaudoDataSource);
-  }
-
   static getEventService(logger: Logger): EventService {
     const eventDataSource = this.getEventDataSource();
     const clientDataSource = this.getClientDataSource();
@@ -230,10 +223,6 @@ export const getClientService = (logger: Logger): ClientService => {
 
 export const getRecaudoService = (logger: Logger): RecaudoService => {
   return ServiceProvider.getRecaudoService(logger);
-};
-
-export const getDashboardService = (logger: Logger): DashboardService => {
-  return ServiceProvider.getDashboardService(logger);
 };
 
 export const getEventService = (logger: Logger): EventService => {

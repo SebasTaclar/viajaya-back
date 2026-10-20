@@ -81,6 +81,7 @@ const funcRecaudos = async (
       clientId: parseInt(body.clientId as string, 10),
       fecha: body.fecha as string,
       valor: body.valor !== undefined ? Number(body.valor) : (undefined as unknown as number),
+      data: body.data as RecaudoRequest['data'],
     };
 
     const recaudo = await recaudoService.createRecaudo(recaudoRequest, actor);
@@ -98,6 +99,7 @@ const funcRecaudos = async (
     const updateRequest: UpdateRecaudoRequest = {
       fecha: body.fecha as string,
       valor: body.valor !== undefined ? Number(body.valor) : undefined,
+      data: body.data as UpdateRecaudoRequest['data'],
     };
 
     const recaudo = await recaudoService.updateRecaudo(id, updateRequest, actor);

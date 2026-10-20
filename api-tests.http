@@ -8,20 +8,20 @@
 # ==========================================================
 # Variables:
 #   @baseUrl          - URL base del backend (localhost:7071/api)
-#   @superadminToken  - JWT de superadmin (dashboard + todo)
-#   @adminToken       - JWT de admin (viajeros, recaudos, mensajes; SIN dashboard)
+#   @superadminToken  - JWT de superadmin (todo)
+#   @adminToken       - JWT de admin (viajeros, recaudos, mensajes)
 #   @viajeroToken     - JWT de viajero/portal (solo consulta lo propio)
 #
 # Roles:
-#   superadmin - Dashboard KPIs, CRUD viajeros/recaudos, mensajes, usuarios
-#   admin      - CRUD viajeros/recaudos, mensajes. Sin dashboard (403)
+#   superadmin - CRUD viajeros/recaudos, mensajes, usuarios
+#   admin      - CRUD viajeros/recaudos, mensajes
 #   user       - Portal: consulta solo sus datos, saldo y recaudos
 #
 # Modelo:
 #   Client (viajero): name, cedula (unica), phone (obligatorio), ubicacion,
 #                     email (opcional), periodicidad (diario|semanal|quincenal|mensual),
 #                     isActive, userId (usuario del portal), saldo (calculado)
-#   Recaudo: clientId, fecha, valor. La periodicidad vive en el Client.
+#   Recaudo: clientId, fecha, valor, data (JSON opcional, metadata del front).
 #
 # Respuesta estandar:
 #   { "success": true, "data": {...}, "message": "...", "timestamp": "...", "statusCode": 200 }
@@ -468,6 +468,18 @@ Authorization: Bearer {{adminToken}}
   "valor": 150000
 }
 
+### POST - Registrar recaudo con data JSON (metadata flexible)
+POST {{baseUrl}}/v1/recaudos
+Content-Type: application/json
+Authorization: Bearer {{adminToken}}
+
+{
+  "clientId": 1,
+  "fecha": "2026-10-01",
+  "valor": 150000,
+  "data": { "donotshow": true, "dismissedAt": "2026-10-20T16:00:00Z" }
+}
+
 ### POST - Registrar recaudo sin fecha (usa hoy)
 POST {{baseUrl}}/v1/recaudos
 Content-Type: application/json
@@ -529,28 +541,18 @@ Authorization: Bearer {{adminToken}}
   "valor": 175000
 }
 
+### PATCH - Actualizar solo data de un recaudo (descartar alerta)
+PATCH {{baseUrl}}/v1/recaudos/1
+Content-Type: application/json
+Authorization: Bearer {{adminToken}}
+
+{
+  "data": { "donotshow": true, "dismissedAt": "2026-10-20T16:00:00Z" }
+}
+
 ### DELETE - Eliminar recaudo (ADMIN)
 DELETE {{baseUrl}}/v1/recaudos/1
 Authorization: Bearer {{adminToken}}
-
-
-# ==========================================================
-# 6. DASHBOARD (SOLO SUPERADMIN)
-# ==========================================================
-
-### GET - KPIs: fondo viajero, usuarios registrados, alertas de inactividad
-# Dinero en Fondo Viajero = SUM(valor) de recaudos
-# Usuarios registrados   = COUNT(clients)
-# Alertas                = dias desde ultimo recaudo > limite (diario 7 / semanal 15 / quincenal 30 / mensual 30)
-GET {{baseUrl}}/v1/dashboard
-Authorization: Bearer {{superadminToken}}
-
-### GET - Dashboard - Deberia fallar con rol admin (403)
-GET {{baseUrl}}/v1/dashboard
-Authorization: Bearer {{adminToken}}
-
-### GET - Dashboard - Deberia fallar sin token (401)
-GET {{baseUrl}}/v1/dashboard
 
 
 # ==========================================================
@@ -702,7 +704,6 @@ GET {{baseUrl}}/v1/audit
 #   4. POST /v1/clients -> crea viajero + su usuario del portal
 #   5. Login viajero con { "cedula": "...", "password": "..." } -> @viajeroToken
 #   6. POST /v1/recaudos -> registrar cobros
-#   7. GET /v1/dashboard (superadmin) -> KPIs
 #
 # ENDPOINTS:
 #   POST   /v1/login                    publico (email+password o cedula+password)
@@ -712,8 +713,8 @@ GET {{baseUrl}}/v1/audit
 #   GET    /v1/clients                  user solo ve los suyos (con saldo)
 #   PATCH  /v1/clients/{id}/assign-user superadmin y admin
 #   GET/POST/PATCH/DELETE /v1/recaudos  POST/PATCH/DELETE solo superadmin y admin
+#                                      campo "data" (JSON) persiste metadata flexible del front
 #   GET    /v1/recaudos                 user solo ve los suyos
-#   GET    /v1/dashboard                SOLO superadmin (admin -> 403)
 #   POST   /v1/messages/send            superadmin y admin (SMS via textBee)
 #   GET    /v1/text-messages/stats      superadmin y admin (uso mensual SMS TextBee)
 #   POST   /v1/user/create              superadmin y admin
