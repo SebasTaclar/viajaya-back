@@ -38,10 +38,14 @@ model Purchase {
   currency                  String        @default("COP")
   paymentProvider           String?       @map("payment_provider")
   wompiTransactionId        String?       @map("wompi_transaction_id")
+  clientId                  Int?          @map("client_id")
   createdAt                 DateTime      @default(now()) @map("created_at")
   updatedAt                 DateTime      @updatedAt @map("updated_at")
   orderDetails              OrderDetail[]
+  client                    Client?       @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  recaudos                  Recaudo[]
 
+  @@index([clientId], map: "idx_purchases_client_id")
   @@map("purchases")
 }
 
@@ -104,6 +108,7 @@ model Client {
   updatedAt    DateTime @updatedAt @map("updated_at")
   user         User?    @relation(fields: [userId], references: [id])
   recaudos     Recaudo[]
+  purchases    Purchase[]
 
   @@index([isActive], map: "idx_clients_is_active")
   @@index([userId], map: "idx_clients_user_id")
@@ -111,14 +116,16 @@ model Client {
 }
 
 model Recaudo {
-  id        Int      @id @default(autoincrement())
-  clientId  Int      @map("client_id")
-  fecha     DateTime @default(now())
-  valor     Decimal  @db.Decimal(12, 2)
-  data      Json?
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-  client    Client   @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  id         Int       @id @default(autoincrement())
+  clientId   Int       @map("client_id")
+  purchaseId Int?      @unique @map("purchase_id")
+  fecha      DateTime  @default(now())
+  valor      Decimal   @db.Decimal(12, 2)
+  data       Json?
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+  client     Client    @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  purchase   Purchase? @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
 
   @@index([clientId], map: "idx_recaudos_client_id")
   @@index([fecha], map: "idx_recaudos_fecha")

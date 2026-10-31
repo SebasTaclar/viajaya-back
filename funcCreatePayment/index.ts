@@ -10,58 +10,74 @@ const funcCreatePayment = async (
   req: HttpRequest,
   log: Logger
 ): Promise<unknown> => {
-  // Validar campos requeridos del comprador
+  // El pago es por valor (recaudo): cedula del cliente + amount.
+  // items es legacy e-commerce (opcional).
   const {
     buyerEmail,
     buyerName,
     buyerIdentificationNumber,
     buyerContactNumber,
     shippingAddress,
+    amount,
     items,
-  } = req.body;
+  } = req.body || {};
 
-  if (!buyerEmail || !buyerName || !buyerIdentificationNumber || !buyerContactNumber || !items) {
+  // Requerido: cedula (debe existir como cliente CRM) + amount (si no hay items)
+  if (!buyerIdentificationNumber) {
     return ApiResponseBuilder.validationError([
-      'Missing required fields: buyerEmail, buyerName, buyerIdentificationNumber, buyerContactNumber, items',
+      'Missing required field: buyerIdentificationNumber',
     ]);
   }
 
-  // Validar items del carrito
-  if (!Array.isArray(items) || items.length === 0) {
-    return ApiResponseBuilder.validationError(['items must be a non-empty array']);
+  const hasItems = Array.isArray(items) && items.length > 0;
+  if (!hasItems && (amount === undefined || amount === null)) {
+    return ApiResponseBuilder.validationError(['Missing required field: amount']);
   }
 
-  // Validar estructura de cada item
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    if (!item.productId || !item.quantity) {
-      return ApiResponseBuilder.validationError([
-        `Item ${i + 1}: productId and quantity are required`,
-      ]);
-    }
-    if (typeof item.productId !== 'number' || item.productId <= 0) {
-      return ApiResponseBuilder.validationError([
-        `Item ${i + 1}: productId must be a positive number`,
-      ]);
-    }
-    if (typeof item.quantity !== 'number' || item.quantity <= 0) {
-      return ApiResponseBuilder.validationError([
-        `Item ${i + 1}: quantity must be a positive number`,
-      ]);
-    }
-    if (item.selectedColor && typeof item.selectedColor !== 'string') {
-      return ApiResponseBuilder.validationError([
-        `Item ${i + 1}: selectedColor must be a string if provided`,
-      ]);
+  // Validar valor del pago si se envia
+  if (amount !== undefined && amount !== null) {
+    if (typeof amount !== 'number' || isNaN(amount) || amount <= 0) {
+      return ApiResponseBuilder.validationError(['amount must be a number greater than 0']);
     }
   }
 
-  // Validar tipos de datos del comprador
+  // Validar items del carrito (legacy) si se envian
+  if (items !== undefined && items !== null) {
+    if (!Array.isArray(items)) {
+      return ApiResponseBuilder.validationError(['items must be an array']);
+    }
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item.productId || !item.quantity) {
+        return ApiResponseBuilder.validationError([
+          `Item ${i + 1}: productId and quantity are required`,
+        ]);
+      }
+      if (typeof item.productId !== 'number' || item.productId <= 0) {
+        return ApiResponseBuilder.validationError([
+          `Item ${i + 1}: productId must be a positive number`,
+        ]);
+      }
+      if (typeof item.quantity !== 'number' || item.quantity <= 0) {
+        return ApiResponseBuilder.validationError([
+          `Item ${i + 1}: quantity must be a positive number`,
+        ]);
+      }
+      if (item.selectedColor && typeof item.selectedColor !== 'string') {
+        return ApiResponseBuilder.validationError([
+          `Item ${i + 1}: selectedColor must be a string if provided`,
+        ]);
+      }
+    }
+  }
+
+  // Validar tipos de datos del comprador (opcionales - fallback al cliente CRM)
   if (
-    typeof buyerEmail !== 'string' ||
-    typeof buyerName !== 'string' ||
+    (buyerEmail !== undefined && typeof buyerEmail !== 'string') ||
+    (buyerName !== undefined && typeof buyerName !== 'string') ||
     typeof buyerIdentificationNumber !== 'string' ||
-    typeof buyerContactNumber !== 'string'
+    (buyerContactNumber !== undefined && typeof buyerContactNumber !== 'string')
   ) {
     return ApiResponseBuilder.validationError([
       'buyerEmail, buyerName, buyerIdentificationNumber, and buyerContactNumber must be strings',
@@ -74,26 +90,25 @@ const funcCreatePayment = async (
 
   // Crear request object
   const createPurchaseRequest: CreatePurchaseRequest = {
-    buyerEmail: buyerEmail.trim(),
-    buyerName: buyerName.trim(),
+    buyerEmail: buyerEmail?.trim(),
+    buyerName: buyerName?.trim(),
     buyerIdentificationNumber: buyerIdentificationNumber.trim(),
-    buyerContactNumber: buyerContactNumber.trim(),
+    buyerContactNumber: buyerContactNumber?.trim(),
     shippingAddress: shippingAddress?.trim(),
-    items: items.map((item: CartItem) => ({
-      productId: item.productId,
-      quantity: item.quantity,
-      selectedColor: item.selectedColor?.trim() || undefined,
-    })),
+    amount: typeof amount === 'number' ? amount : undefined,
+    items: hasItems
+      ? items.map((item: CartItem) => ({
+          productId: item.productId,
+          quantity: item.quantity,
+          selectedColor: item.selectedColor?.trim() || undefined,
+        }))
+      : undefined,
   };
 
-  log.logInfo('Creating purchase with items', {
-    buyerEmail: buyerEmail.trim(),
-    itemCount: items.length,
-    items: items.map((item: CartItem) => ({
-      productId: item.productId,
-      quantity: item.quantity,
-      selectedColor: item.selectedColor,
-    })),
+  log.logInfo('Creating payment', {
+    buyerIdentificationNumber: buyerIdentificationNumber.trim(),
+    amount: amount,
+    itemCount: hasItems ? items.length : 0,
   });
 
   try {
@@ -101,7 +116,7 @@ const funcCreatePayment = async (
     const purchaseService = getPurchaseService();
     const result = await purchaseService.createPurchase(createPurchaseRequest);
 
-    log.logInfo('Purchase created successfully', {
+    log.logInfo('Payment created successfully', {
       purchaseId: result.purchaseId,
       wompiTransactionId: result.wompiTransactionId,
       totalAmount: result.totalAmount,
@@ -129,14 +144,17 @@ const funcCreatePayment = async (
       'Payment created successfully with Wompi'
     );
   } catch (error) {
-    log.logError('Error creating purchase', error);
+    log.logError('Error creating payment', error);
 
     // Determinar el tipo de error y responder apropiadamente
     if (error instanceof Error) {
-      if (error.message.includes('not found') || error.message.includes('not available')) {
-        return ApiResponseBuilder.validationError([error.message]);
-      }
-      if (error.message.includes('Invalid') || error.message.includes('must be')) {
+      if (
+        error.message.includes('not found') ||
+        error.message.includes('not available') ||
+        error.message.includes('is required') ||
+        error.message.includes('Invalid') ||
+        error.message.includes('must be')
+      ) {
         return ApiResponseBuilder.validationError([error.message]);
       }
     }

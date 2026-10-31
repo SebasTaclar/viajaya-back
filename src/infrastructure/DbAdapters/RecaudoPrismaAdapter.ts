@@ -30,6 +30,10 @@ export class RecaudoPrismaAdapter implements IRecaudoDataSource {
     return await this.prisma.recaudo.findUnique({ where: { id } });
   }
 
+  async getByPurchaseId(purchaseId: number): Promise<Recaudo | null> {
+    return await this.prisma.recaudo.findUnique({ where: { purchaseId } });
+  }
+
   async getByClientId(
     clientId: number,
     page?: number,
@@ -38,10 +42,17 @@ export class RecaudoPrismaAdapter implements IRecaudoDataSource {
     return this.getAll(page, limit, clientId);
   }
 
-  async create(data: { clientId: number; fecha?: Date; valor: number; data?: Prisma.InputJsonValue }): Promise<Recaudo> {
+  async create(data: {
+    clientId: number;
+    fecha?: Date;
+    valor: number;
+    data?: Prisma.InputJsonValue;
+    purchaseId?: number;
+  }): Promise<Recaudo> {
     return await this.prisma.recaudo.create({
       data: {
         clientId: data.clientId,
+        purchaseId: data.purchaseId,
         fecha: data.fecha || new Date(),
         valor: data.valor,
         data: data.data,

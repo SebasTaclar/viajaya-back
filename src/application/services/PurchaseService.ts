@@ -3,6 +3,7 @@ import { WompiService } from '../../infrastructure/services/WompiService';
 import { Logger } from '../../shared/Logger';
 import { IOrderDetailDataSource } from '../../domain/interfaces/IOrderDetailDataSource';
 import { IProductDataSource } from '../../domain/interfaces/IProductDataSource';
+import { IClientDataSource } from '../../domain/interfaces/IClientDataSource';
 import { ValidationError } from '../../shared/exceptions';
 
 // Función utilitaria para normalizar colores
@@ -21,15 +22,20 @@ export interface CartItem {
 }
 
 export interface CreatePurchaseRequest {
-  // Datos del comprador
-  buyerEmail: string;
-  buyerName: string;
+  // Cedula del cliente CRM (requerida - debe existir en clients)
   buyerIdentificationNumber: string;
-  buyerContactNumber: string;
+
+  // Valor del pago en pesos (requerido si no se envian items)
+  amount?: number;
+
+  // Datos del comprador (opcionales - si se omiten se usan los del cliente CRM)
+  buyerEmail?: string;
+  buyerName?: string;
+  buyerContactNumber?: string;
   shippingAddress?: string;
 
-  // Items del carrito
-  items: CartItem[];
+  // Items del carrito (legacy e-commerce - opcional)
+  items?: CartItem[];
 }
 
 export interface CreatePurchaseResponse {
@@ -127,31 +133,55 @@ export class PurchaseService {
   private wompiService: WompiService;
   private orderDetailDataSource: IOrderDetailDataSource;
   private productDataSource: IProductDataSource;
+  private clientDataSource: IClientDataSource;
 
   constructor(
     prisma: PrismaClient,
     orderDetailDataSource: IOrderDetailDataSource,
-    productDataSource: IProductDataSource
+    productDataSource: IProductDataSource,
+    clientDataSource: IClientDataSource
   ) {
     this.prisma = prisma;
     this.wompiService = new WompiService();
     this.orderDetailDataSource = orderDetailDataSource;
     this.productDataSource = productDataSource;
+    this.clientDataSource = clientDataSource;
   }
 
   async createPurchase(request: CreatePurchaseRequest): Promise<CreatePurchaseResponse> {
     try {
-      Logger.info('Creating purchase with items', {
-        buyerEmail: request.buyerEmail,
-        itemCount: request.items.length,
+      Logger.info('Creating purchase', {
+        buyerIdentificationNumber: request.buyerIdentificationNumber,
+        amount: request.amount,
+        itemCount: request.items?.length ?? 0,
       });
 
       // 1. Validaciones básicas (fuera de la transacción)
       this.validatePurchaseRequest(request);
 
-      // 2. Validar items y calcular total (fuera de la transacción)
-      const validatedItems = await this.validateAndCalculateItems(request.items);
-      const totalAmount = validatedItems.reduce((sum, item) => sum + item.totalPrice, 0);
+      // 1.1. El comprador debe ser un cliente CRM existente (por cédula)
+      const client = await this.clientDataSource.getByCedula(request.buyerIdentificationNumber);
+      if (!client) {
+        throw new ValidationError(
+          `Client with identification number ${request.buyerIdentificationNumber} not found. Please verify`
+        );
+      }
+
+      // 2. Calcular el total: items (legacy) o valor directo del pago
+      let validatedItems: ValidatedCartItem[] = [];
+      let totalAmount: number;
+
+      if (request.items && request.items.length > 0) {
+        validatedItems = await this.validateAndCalculateItems(request.items);
+        totalAmount = validatedItems.reduce((sum, item) => sum + item.totalPrice, 0);
+      } else {
+        totalAmount = Math.round(request.amount as number); // En pesos
+      }
+
+      // 2.1. Datos del comprador: request con fallback al cliente CRM
+      const buyerEmail = request.buyerEmail?.trim() || client.email || '';
+      const buyerName = request.buyerName?.trim() || client.name;
+      const buyerContactNumber = request.buyerContactNumber?.trim() || client.phone;
 
       // 3. Usar transacción de Prisma para garantizar integridad de datos
       const result = await this.prisma.$transaction(async (prisma) => {
@@ -162,24 +192,25 @@ export class PurchaseService {
 
         const purchase = await prisma.purchase.create({
           data: {
-            buyerEmail: request.buyerEmail,
-            buyerName: request.buyerName,
+            buyerEmail,
+            buyerName,
             buyerIdentificationNumber: request.buyerIdentificationNumber,
-            buyerContactNumber: request.buyerContactNumber,
+            buyerContactNumber,
             shippingAddress: request.shippingAddress,
             status: 'PENDING',
             orderStatus: 'PENDING',
-            amount: Math.round(totalAmount), // Guardar en pesos, no en centavos
+            amount: totalAmount, // En pesos, no en centavos
             currency: 'COP',
             paymentProvider: 'WOMPI',
             externalReference: externalReference,
             preferenceId: '', // Se actualizará después
+            clientId: client.id,
           },
         });
 
         Logger.info('Purchase created in transaction', { purchaseId: purchase.id });
 
-        // 3.2. Crear OrderDetails para cada item (dentro de la transacción)
+        // 3.2. Crear OrderDetails solo si hay items (legacy e-commerce)
         const createdOrderDetails = [];
         for (const item of validatedItems) {
           const orderDetail = await prisma.orderDetail.create({
@@ -204,10 +235,10 @@ export class PurchaseService {
         const wompiTransaction = await this.wompiService.createPayment({
           externalReference: externalReference, // Usar el externalReference único generado
           amount: totalAmount,
-          buyerEmail: request.buyerEmail,
-          buyerName: request.buyerName,
+          buyerEmail,
+          buyerName,
           buyerIdentificationNumber: request.buyerIdentificationNumber,
-          buyerContactNumber: request.buyerContactNumber,
+          buyerContactNumber,
         });
 
         Logger.info('Wompi transaction created in transaction', {
@@ -266,29 +297,42 @@ export class PurchaseService {
   }
 
   private validatePurchaseRequest(request: CreatePurchaseRequest): void {
-    // Validar items
-    if (!request.items || request.items.length === 0) {
-      throw new ValidationError('At least one item is required');
+    // Validar cedula (obligatoria - se valida existencia contra clientes CRM)
+    if (!request.buyerIdentificationNumber || request.buyerIdentificationNumber.trim().length === 0) {
+      throw new ValidationError('buyerIdentificationNumber is required');
     }
 
-    // Validar email
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(request.buyerEmail)) {
-      throw new ValidationError('Invalid email format');
+    const hasItems = Array.isArray(request.items) && request.items.length > 0;
+
+    // Debe venir amount o items (el pago principal es por valor)
+    if (!hasItems && (request.amount === undefined || request.amount === null)) {
+      throw new ValidationError('amount is required');
     }
 
-    // Validar nombre
-    if (!request.buyerName || request.buyerName.trim().length < 2) {
+    // Validar valor del pago (pesos)
+    if (request.amount !== undefined && request.amount !== null) {
+      if (typeof request.amount !== 'number' || isNaN(request.amount) || request.amount <= 0) {
+        throw new ValidationError('amount must be a number greater than 0');
+      }
+    }
+
+    // Validar email si se envia
+    if (request.buyerEmail) {
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(request.buyerEmail)) {
+        throw new ValidationError('Invalid email format');
+      }
+    }
+
+    // Validar nombre si se envia
+    if (request.buyerName && request.buyerName.trim().length < 2) {
       throw new ValidationError('Buyer name must be at least 2 characters long');
     }
 
-    // Validar número de identificación
-    if (!request.buyerIdentificationNumber || request.buyerIdentificationNumber.length < 6) {
-      throw new ValidationError('Identification number must be at least 6 characters long');
-    }
+    // La cedula no se valida por formato: se valida contra clientes CRM existentes (getByCedula)
 
-    // Validar número de contacto
-    if (!request.buyerContactNumber || request.buyerContactNumber.length < 10) {
+    // Validar número de contacto si se envia
+    if (request.buyerContactNumber && request.buyerContactNumber.length < 10) {
       throw new ValidationError('Contact number must be at least 10 characters long');
     }
   }

@@ -101,7 +101,13 @@ export class ServiceProvider {
   static getPurchaseService(): PurchaseService {
     const orderDetailDataSource = this.getOrderDetailDataSource();
     const productDataSource = this.getProductDataSource();
-    return new PurchaseService(this.prismaClient, orderDetailDataSource, productDataSource);
+    const clientDataSource = this.getClientDataSource();
+    return new PurchaseService(
+      this.prismaClient,
+      orderDetailDataSource,
+      productDataSource,
+      clientDataSource
+    );
   }
 
   static getCleanupService(logger: Logger): CleanupService {

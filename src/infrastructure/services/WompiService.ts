@@ -8,11 +8,13 @@ import {
 
 export class WompiService implements IWompiProvider {
   private publicKey: string;
+  private privateKey: string;
   private integritySecret: string;
   private isProduction: boolean;
 
   constructor() {
     this.publicKey = process.env.WOMPI_PUBLIC_KEY || '';
+    this.privateKey = process.env.WOMPI_PRIVATE_KEY || '';
     this.integritySecret = process.env.WOMPI_INTEGRITY_SECRET || '';
     this.isProduction = process.env.NODE_ENV === 'production';
 
@@ -57,10 +59,18 @@ export class WompiService implements IWompiProvider {
         reference: reference,
         'signature:integrity': signature,
         'redirect-url': redirectUrl,
-        'customer-data:email': data.buyerEmail,
-        'customer-data:full-name': data.buyerName,
-        'customer-data:phone-number': data.buyerContactNumber,
       });
+
+      // Datos del cliente (opcionales - solo se incluyen si tienen valor)
+      if (data.buyerEmail) {
+        params.set('customer-data:email', data.buyerEmail);
+      }
+      if (data.buyerName) {
+        params.set('customer-data:full-name', data.buyerName);
+      }
+      if (data.buyerContactNumber) {
+        params.set('customer-data:phone-number', data.buyerContactNumber);
+      }
 
       const checkoutUrl = `https://checkout.wompi.co/p/?${params.toString()}`;
 
@@ -107,7 +117,7 @@ export class WompiService implements IWompiProvider {
       const response = await fetch(url, {
         method: 'GET',
         headers: {
-          Authorization: `Bearer ${this.publicKey}`,
+          Authorization: `Bearer ${this.privateKey}`,
           'Content-Type': 'application/json',
         },
       });

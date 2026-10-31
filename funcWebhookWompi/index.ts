@@ -3,7 +3,7 @@ import { Logger } from '../src/shared/Logger';
 import { withApiHandler } from '../src/shared/apiHandler';
 import { ApiResponseBuilder } from '../src/shared/ApiResponse';
 import { getPrismaClient } from '../src/config/PrismaClient';
-import { getEmailService } from '../src/shared/serviceProvider';
+import { getEmailService, getRecaudoService } from '../src/shared/serviceProvider';
 
 const funcWebhookWompi = async (
   _context: Context,
@@ -104,6 +104,11 @@ async function handleTransactionUpdated(data: any, log: Logger): Promise<void> {
 
     // También actualizar el wompiTransactionId si no lo tenemos
     await updateWompiTransactionId(transaction.reference, transaction.id, log);
+
+    // Si el pago fue aprobado, cargar el movimiento en recaudos
+    if (mappedStatus === 'COMPLETED') {
+      await createRecaudoForApprovedPurchase(transaction, log);
+    }
 
     // Enviar email de confirmación para pagos completados o rechazados
     try {
@@ -313,6 +318,73 @@ async function updateWompiTransactionId(
       error: error.message,
     });
     // No lanzar error para no afectar el procesamiento principal
+  }
+}
+
+interface WompiTransactionEventData {
+  id: string;
+  reference: string;
+  status: string;
+  status_message?: string;
+  currency?: string;
+  amountInCents?: number;
+}
+
+// Función para crear el recaudo cuando el pago fue aprobado
+async function createRecaudoForApprovedPurchase(
+  transaction: WompiTransactionEventData,
+  log: Logger
+): Promise<void> {
+  try {
+    const prismaClient = getPrismaClient();
+
+    const purchase = await prismaClient.purchase.findFirst({
+      where: {
+        externalReference: transaction.reference,
+        paymentProvider: 'WOMPI',
+      },
+    });
+
+    if (!purchase) {
+      log.logWarning('Purchase not found to create recaudo', {
+        reference: transaction.reference,
+      });
+      return;
+    }
+
+    if (purchase.status !== 'COMPLETED') {
+      log.logWarning('Purchase not completed, skipping recaudo', {
+        purchaseId: purchase.id,
+        status: purchase.status,
+      });
+      return;
+    }
+
+    const recaudoService = getRecaudoService(log);
+    const result = await recaudoService.createRecaudoFromWompiPayment({
+      purchaseId: purchase.id,
+      clientId: purchase.clientId,
+      buyerIdentificationNumber: purchase.buyerIdentificationNumber,
+      valor: purchase.amount,
+      currency: transaction.currency,
+      amountInCents: transaction.amountInCents,
+      wompiTransactionId: transaction.id,
+      reference: transaction.reference,
+    });
+
+    log.logInfo('Recaudo creation from Wompi webhook processed', {
+      purchaseId: purchase.id,
+      created: result.created,
+      recaudoId: result.recaudoId,
+      reason: result.reason,
+    });
+  } catch (error) {
+    // No lanzar: un error al crear el recaudo no debe impedir responder 200 al webhook
+    log.logError('Error creating recaudo from Wompi webhook', {
+      error: error instanceof Error ? error.message : 'Unknown error',
+      reference: transaction.reference,
+      transactionId: transaction.id,
+    });
   }
 }
 

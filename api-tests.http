@@ -2,6 +2,10 @@
 @superadminToken =
 @adminToken =
 @viajeroToken =
+# Cedula de un cliente CRM existente (el pago valida que el comprador sea un viajero registrado)
+@cedulaCliente = 1234567890
+# Referencia de una compra creada con /payment/create (para simular el webhook de Wompi)
+@paymentReference = REF-0000000000-xxxxxxxxxx
 
 # ==========================================================
 # VIAJAYA - API Tests
@@ -11,6 +15,8 @@
 #   @superadminToken  - JWT de superadmin (todo)
 #   @adminToken       - JWT de admin (viajeros, recaudos, mensajes)
 #   @viajeroToken     - JWT de viajero/portal (solo consulta lo propio)
+#   @cedulaCliente    - Cedula de un cliente CRM existente
+#   @paymentReference - externalReference devuelto por /payment/create
 #
 # Roles:
 #   superadmin - CRUD viajeros/recaudos, mensajes, usuarios
@@ -21,7 +27,14 @@
 #   Client (viajero): name, cedula (unica), phone (obligatorio), ubicacion,
 #                     email (opcional), periodicidad (diario|semanal|quincenal|mensual),
 #                     isActive, userId (usuario del portal), saldo (calculado)
-#   Recaudo: clientId, fecha, valor, data (JSON opcional, metadata del front).
+#   Recaudo: clientId, fecha, valor, data (JSON opcional, metadata del front),
+#           purchaseId (unico - se genera automaticamente al aprobar un pago Wompi).
+#   Purchase (pago Wompi): pago POR VALOR (recaudo), no por productos.
+#           Requerido: buyerIdentificationNumber (cedula, DEBE existir como Client,
+#           si no -> 400) y amount (valor en pesos). Opcionales: buyerEmail,
+#           buyerName, buyerContactNumber (fallback al cliente CRM) e items
+#           (legacy e-commerce). Al aprobar el pago (webhook Wompi) se crea
+#           automaticamente el recaudo con el monto de la compra (idempotente).
 #
 # Respuesta estandar:
 #   { "success": true, "data": {...}, "message": "...", "timestamp": "...", "statusCode": 200 }
@@ -455,6 +468,9 @@ Authorization: Bearer {{viajeroToken}}
 # ==========================================================
 # 5. RECAUDOS
 # ==========================================================
+# Ademas de los recaudos manuales de aqui, un pago Wompi aprobado crea
+# su recaudo automatico (seccion 9.2): mismo clientId, valor = monto de la
+# compra y data con provider/reference/wompiTransactionId. Idempotente.
 
 ### POST - Registrar recaudo (SUPERADMIN o ADMIN)
 # @name crearRecaudo
@@ -642,7 +658,7 @@ Authorization: Bearer {{adminToken}}
 
 
 # ==========================================================
-# 9. PRODUCTS / CATEGORIES / PAYMENTS (se conservan)
+# 9. PRODUCTS / CATEGORIES / PAYMENTS
 # ==========================================================
 
 ### Obtener productos
@@ -655,6 +671,215 @@ Authorization: Bearer {{adminToken}}
 
 ### Obtener purchases
 GET {{baseUrl}}/v1/purchases?page=1&limit=10
+Authorization: Bearer {{adminToken}}
+
+
+# ==========================================================
+# 9.1 PAGO WOMPI - CREAR PAYMENT (anonimo)
+# ==========================================================
+# El pago es por VALOR (recaudo), no por productos:
+#   requerido: buyerIdentificationNumber (cedula, DEBE existir como Client)
+#              amount (valor en pesos del recaudo)
+#   opcionales: buyerEmail, buyerName, buyerContactNumber (si se omiten se
+#              usan los del cliente CRM), items (legacy e-commerce)
+# Response incluye payment.paymentUrl (checkout.wompi.co) para redirigir al usuario.
+# Guardar el externalReference devuelto en @paymentReference para simular el webhook.
+# Al aprobar el pago en Wompi se crea el recaudo automaticamente (seccion 9.2).
+
+### POST - Crear payment por valor (solo cedula + amount) - Devuelve URL de checkout Wompi
+POST {{baseUrl}}/v1/payment/create
+Content-Type: application/json
+
+{
+  "buyerIdentificationNumber": "{{cedulaCliente}}",
+  "amount": 150000
+}
+
+### POST - Crear payment por valor con datos del comprador opcionales
+POST {{baseUrl}}/v1/payment/create
+Content-Type: application/json
+
+{
+  "buyerIdentificationNumber": "{{cedulaCliente}}",
+  "amount": 150000,
+  "buyerEmail": "cliente@test.com",
+  "buyerName": "Cliente Test",
+  "buyerContactNumber": "3001234567"
+}
+
+### POST - Crear payment sin cedula - Deberia fallar (400)
+POST {{baseUrl}}/v1/payment/create
+Content-Type: application/json
+
+{
+  "amount": 150000
+}
+
+### POST - Crear payment sin amount - Deberia fallar (400)
+POST {{baseUrl}}/v1/payment/create
+Content-Type: application/json
+
+{
+  "buyerIdentificationNumber": "{{cedulaCliente}}"
+}
+
+### POST - Crear payment con amount invalido (<= 0) - Deberia fallar (400)
+POST {{baseUrl}}/v1/payment/create
+Content-Type: application/json
+
+{
+  "buyerIdentificationNumber": "{{cedulaCliente}}",
+  "amount": -100
+}
+
+### POST - Crear payment con cedula inexistente - Deberia fallar (400)
+# "Client with identification number X not found. Please verify"
+POST {{baseUrl}}/v1/payment/create
+Content-Type: application/json
+
+{
+  "buyerIdentificationNumber": "0000000000",
+  "amount": 150000
+}
+
+### POST - Crear payment con cedula corta (sin validacion de formato) - Deberia fallar (400)
+# La cedula no se valida por largo; solo debe existir como cliente CRM
+# "Client with identification number 123 not found. Please verify"
+POST {{baseUrl}}/v1/payment/create
+Content-Type: application/json
+
+{
+  "buyerIdentificationNumber": "123",
+  "amount": 150000
+}
+
+### POST - Crear payment legacy con items (e-commerce) - Devuelve URL de checkout Wompi
+POST {{baseUrl}}/v1/payment/create
+Content-Type: application/json
+
+{
+  "buyerEmail": "cliente@test.com",
+  "buyerName": "Cliente Test",
+  "buyerIdentificationNumber": "{{cedulaCliente}}",
+  "buyerContactNumber": "3001234567",
+  "items": [
+    { "productId": 1, "quantity": 1, "selectedColor": "Rojo" }
+  ]
+}
+
+### POST - Crear payment legacy con producto inexistente - Deberia fallar (400)
+POST {{baseUrl}}/v1/payment/create
+Content-Type: application/json
+
+{
+  "buyerEmail": "cliente@test.com",
+  "buyerName": "Cliente Test",
+  "buyerIdentificationNumber": "{{cedulaCliente}}",
+  "buyerContactNumber": "3001234567",
+  "items": [
+    { "productId": 99999, "quantity": 1 }
+  ]
+}
+
+
+# ==========================================================
+# 9.2 WEBHOOK WOMPI - SIMULAR EVENTOS (anonimo)
+# ==========================================================
+# Configurado en el panel de Wompi: POST {baseUrl}/v1/webhook/wompi
+# Flujo: transaction.updated APPROVED -> compra COMPLETED + recaudo automatico
+# (valor = monto de la compra, clientId resuelto por cedula, idempotente).
+
+### POST - transaction.updated APPROVED - Deberia marcar COMPLETED y crear recaudo
+# Usar la referencia devuelta por /payment/create en @paymentReference
+# (amountInCents debe coincidir con el monto de la compra)
+POST {{baseUrl}}/v1/webhook/wompi
+Content-Type: application/json
+
+{
+  "event": "transaction.updated",
+  "environment": "test",
+  "timestamp": 1761900000000,
+  "data": {
+    "transaction": {
+      "id": "9999-8888-7777",
+      "status": "APPROVED",
+      "reference": "{{paymentReference}}",
+      "amountInCents": 1500000,
+      "currency": "COP",
+      "status_message": "TRANSACCION_APROBADA"
+    }
+  }
+}
+
+### POST - transaction.updated APPROVED repetido - No deberia duplicar el recaudo
+# Mismo evento otra vez: el recaudo ya existe (unique por purchaseId), se ignora
+POST {{baseUrl}}/v1/webhook/wompi
+Content-Type: application/json
+
+{
+  "event": "transaction.updated",
+  "environment": "test",
+  "timestamp": 1761900001000,
+  "data": {
+    "transaction": {
+      "id": "9999-8888-7777",
+      "status": "APPROVED",
+      "reference": "{{paymentReference}}",
+      "amountInCents": 1500000,
+      "currency": "COP",
+      "status_message": "TRANSACCION_APROBADA"
+    }
+  }
+}
+
+### POST - transaction.updated DECLINED - No deberia crear recaudo
+POST {{baseUrl}}/v1/webhook/wompi
+Content-Type: application/json
+
+{
+  "event": "transaction.updated",
+  "environment": "test",
+  "timestamp": 1761900002000,
+  "data": {
+    "transaction": {
+      "id": "1111-2222-3333",
+      "status": "DECLINED",
+      "reference": "{{paymentReference}}",
+      "amountInCents": 1500000,
+      "currency": "COP",
+      "status_message": "TRANSACCION_RECHAZADA"
+    }
+  }
+}
+
+### POST - transaction.updated APPROVED con monto que no coincide - No deberia crear recaudo
+# amountInCents != monto de la compra -> se rechaza y solo se loguea
+POST {{baseUrl}}/v1/webhook/wompi
+Content-Type: application/json
+
+{
+  "event": "transaction.updated",
+  "environment": "test",
+  "timestamp": 1761900003000,
+  "data": {
+    "transaction": {
+      "id": "5555-6666-7777",
+      "status": "APPROVED",
+      "reference": "{{paymentReference}}",
+      "amountInCents": 9999999,
+      "currency": "COP",
+      "status_message": "TRANSACCION_APROBADA"
+    }
+  }
+}
+
+### POST - Webhook sin body - Deberia fallar (400)
+POST {{baseUrl}}/v1/webhook/wompi
+Content-Type: application/json
+
+### Verificar en RECAUDOS (seccion 5): el pago aprobado genero un recaudo
+# con data.provider = "WOMPI" y data.purchaseId de la compra
+GET {{baseUrl}}/v1/recaudos?clientId=1&page=1&limit=10
 Authorization: Bearer {{adminToken}}
 
 

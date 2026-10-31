@@ -25,6 +25,26 @@ export interface UpdateRecaudoRequest {
   data?: Prisma.InputJsonValue;
 }
 
+const SYSTEM_ACTOR: AuditActor = { userId: null, username: 'system' };
+
+export interface CreateRecaudoFromWompiPaymentInput {
+  purchaseId: number;
+  clientId?: number | null;
+  buyerIdentificationNumber: string;
+  valor: number;
+  currency?: string;
+  amountInCents?: number;
+  wompiTransactionId?: string;
+  reference: string;
+  fecha?: Date;
+}
+
+export interface CreateRecaudoFromWompiPaymentResult {
+  created: boolean;
+  recaudoId?: number;
+  reason?: 'duplicate' | 'amount_mismatch' | 'currency_mismatch' | 'client_not_found';
+}
+
 export interface RecaudoResponse {
   id: number;
   clientId: number;
@@ -179,6 +199,101 @@ export class RecaudoService {
     });
 
     return toRecaudoResponse(recaudo);
+  }
+
+  async createRecaudoFromWompiPayment(
+    input: CreateRecaudoFromWompiPaymentInput
+  ): Promise<CreateRecaudoFromWompiPaymentResult> {
+    this.logger.info(
+      `Creating recaudo from Wompi payment - purchaseId: ${input.purchaseId}`
+    );
+
+    // Idempotencia: 1 compra aprobada = 1 recaudo (unique en purchase_id)
+    const existing = await this.recaudoDataSource.getByPurchaseId(input.purchaseId);
+    if (existing) {
+      this.logger.info(
+        `Recaudo already exists for purchase ${input.purchaseId} (recaudo ${existing.id}), skipping`
+      );
+      return { created: false, recaudoId: existing.id, reason: 'duplicate' };
+    }
+
+    // Validar moneda
+    if (input.currency && input.currency.toUpperCase() !== 'COP') {
+      this.logger.logWarning('Currency mismatch for recaudo from Wompi payment', {
+        purchaseId: input.purchaseId,
+        expected: 'COP',
+        received: input.currency,
+      });
+      return { created: false, reason: 'currency_mismatch' };
+    }
+
+    // Validar monto (solo si el proveedor lo envía)
+    if (
+      typeof input.amountInCents === 'number' &&
+      input.amountInCents !== Math.round(input.valor * 100)
+    ) {
+      this.logger.logWarning('Amount mismatch for recaudo from Wompi payment', {
+        purchaseId: input.purchaseId,
+        purchaseAmount: input.valor,
+        transactionAmountInCents: input.amountInCents,
+      });
+      return { created: false, reason: 'amount_mismatch' };
+    }
+
+    // Resolver cliente: preferir clientId de la compra, fallback por cédula
+    let clientId = input.clientId ?? null;
+    if (!clientId) {
+      const client = await this.clientDataSource.getByCedula(input.buyerIdentificationNumber);
+      if (!client) {
+        this.logger.logWarning('Client not found for recaudo from Wompi payment', {
+          purchaseId: input.purchaseId,
+          cedula: input.buyerIdentificationNumber,
+        });
+        return { created: false, reason: 'client_not_found' };
+      }
+      clientId = client.id;
+    }
+
+    try {
+      const recaudo = await this.recaudoDataSource.create({
+        clientId,
+        purchaseId: input.purchaseId,
+        fecha: input.fecha,
+        valor: input.valor,
+        data: {
+          provider: 'WOMPI',
+          purchaseId: input.purchaseId,
+          reference: input.reference,
+          wompiTransactionId: input.wompiTransactionId ?? null,
+          amountInCents: input.amountInCents ?? Math.round(input.valor * 100),
+          currency: (input.currency || 'COP').toUpperCase(),
+          status: 'COMPLETED',
+        },
+      });
+
+      this.logger.info(`Recaudo ${recaudo.id} created from Wompi payment`, {
+        purchaseId: input.purchaseId,
+        clientId,
+        valor: input.valor,
+      });
+
+      await this.recordRecaudoChange(AUDIT_ACTIONS.CREATE, recaudo.id, SYSTEM_ACTOR, {
+        after: auditSnapshot(recaudo),
+        source: 'wompi_payment',
+      });
+
+      return { created: true, recaudoId: recaudo.id };
+    } catch (error) {
+      // Unique violation en purchase_id: otro webhook/cleanup lo creó primero
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        this.logger.info(`Recaudo for purchase ${input.purchaseId} already created concurrently`);
+        return { created: false, reason: 'duplicate' };
+      }
+      throw error;
+    }
   }
 
   async updateRecaudo(id: number, data: UpdateRecaudoRequest, actor?: AuditActor): Promise<RecaudoResponse> {

@@ -1,6 +1,11 @@
 import { PrismaClient } from '@prisma/client';
 import { MercadoPagoService } from '../../infrastructure/services/MercadoPagoService';
 import { WompiService } from '../../infrastructure/services/WompiService';
+import { RecaudoService } from './RecaudoService';
+import { AuditService } from './AuditService';
+import { RecaudoPrismaAdapter } from '../../infrastructure/DbAdapters/RecaudoPrismaAdapter';
+import { ClientPrismaAdapter } from '../../infrastructure/DbAdapters/ClientPrismaAdapter';
+import { AuditLogPrismaAdapter } from '../../infrastructure/DbAdapters/AuditLogPrismaAdapter';
 import { Logger } from '../../shared/Logger';
 
 export interface CleanupResult {
@@ -20,6 +25,10 @@ export interface PendingPurchase {
   status: string;
   paymentProvider: string | null; // MERCADOPAGO, WOMPI, etc.
   wompiTransactionId: string | null; // ID de transacción de Wompi
+  amount: number;
+  currency: string;
+  buyerIdentificationNumber: string;
+  clientId: number | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -60,6 +69,10 @@ export class CleanupService {
           status: true,
           paymentProvider: true,
           wompiTransactionId: true,
+          amount: true,
+          currency: true,
+          buyerIdentificationNumber: true,
+          clientId: true,
           createdAt: true,
           updatedAt: true,
         },
@@ -157,6 +170,7 @@ export class CleanupService {
 
       let shouldUpdate = false;
       let newStatus = 'PENDING';
+      let wompiAmountInCents: number | undefined;
 
       // Definir timeouts para Wompi
       const thirtyMinutesAgo = new Date(Date.now() - 30 * 60 * 1000); // 30 minutos
@@ -196,6 +210,13 @@ export class CleanupService {
 
             newStatus = this.mapWompiStatus(wompiResponse.status);
             shouldUpdate = true;
+
+            // Capturar monto reportado por Wompi para validar antes de crear el recaudo
+            const apiTransaction = wompiResponse.data as
+              | { data?: { amountInCents?: number; amount_in_cents?: number } }
+              | undefined;
+            wompiAmountInCents =
+              apiTransaction?.data?.amountInCents ?? apiTransaction?.data?.amount_in_cents;
 
             this.logger.logInfo('Wompi status mapped', {
               purchaseId: purchase.id,
@@ -280,6 +301,11 @@ export class CleanupService {
           newStatus: newStatus,
         });
 
+        // Si el pago quedó aprobado, cargar el movimiento en recaudos
+        if (newStatus === 'COMPLETED') {
+          await this.createRecaudoForApprovedPurchase(purchase, wompiAmountInCents);
+        }
+
         // Log de productos liberados si el pago fue cancelado
         if (newStatus === 'CANCELLED') {
           // TODO: Adaptar al nuevo sistema de OrderDetails cuando sea necesario
@@ -295,6 +321,44 @@ export class CleanupService {
         error: error instanceof Error ? error.message : 'Unknown error',
       });
       throw error;
+    }
+  }
+
+  private async createRecaudoForApprovedPurchase(
+    purchase: PendingPurchase,
+    amountInCents?: number
+  ): Promise<void> {
+    try {
+      const recaudoService = new RecaudoService(
+        this.logger,
+        new RecaudoPrismaAdapter(),
+        new ClientPrismaAdapter(),
+        new AuditService(this.logger, new AuditLogPrismaAdapter())
+      );
+
+      const result = await recaudoService.createRecaudoFromWompiPayment({
+        purchaseId: purchase.id,
+        clientId: purchase.clientId,
+        buyerIdentificationNumber: purchase.buyerIdentificationNumber,
+        valor: purchase.amount,
+        currency: purchase.currency,
+        amountInCents,
+        wompiTransactionId: purchase.wompiTransactionId ?? undefined,
+        reference: purchase.externalReference,
+      });
+
+      this.logger.logInfo('Recaudo creation from Wompi cleanup processed', {
+        purchaseId: purchase.id,
+        created: result.created,
+        recaudoId: result.recaudoId,
+        reason: result.reason,
+      });
+    } catch (error) {
+      // No lanzar: un fallo al crear el recaudo no debe detener el resto del cleanup
+      this.logger.logError('Error creating recaudo from Wompi cleanup', {
+        purchaseId: purchase.id,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
     }
   }
 
