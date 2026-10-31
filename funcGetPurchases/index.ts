@@ -1,8 +1,9 @@
 import { Context, HttpRequest } from '@azure/functions';
 import { Logger } from '../src/shared/Logger';
-import { withApiHandler } from '../src/shared/apiHandler';
+import { withAuthenticatedApiHandler } from '../src/shared/apiHandler';
 import { ApiResponseBuilder } from '../src/shared/ApiResponse';
 import { getPurchaseService } from '../src/shared/serviceProvider';
+import { withRole } from '../src/shared/roleMiddleware';
 
 const funcGetPurchases = async (
   _context: Context,
@@ -63,4 +64,4 @@ const funcGetPurchases = async (
   );
 };
 
-export default withApiHandler(funcGetPurchases);
+export default withAuthenticatedApiHandler(withRole(['superadmin', 'admin'], funcGetPurchases));

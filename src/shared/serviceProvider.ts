@@ -10,6 +10,7 @@ import { RecaudoService } from '../application/services/RecaudoService';
 import { EventService } from '../application/services/EventService';
 import { DocumentService } from '../application/services/DocumentService';
 import { AuditService } from '../application/services/AuditService';
+import { BannerService } from '../application/services/BannerService';
 import { PendingBalanceReminderService } from '../application/services/PendingBalanceReminderService';
 import { PasswordNotifierService } from '../application/services/PasswordNotifierService';
 import { MercadoPagoService } from '../infrastructure/services/MercadoPagoService';
@@ -26,6 +27,7 @@ import { RecaudoPrismaAdapter } from '../infrastructure/DbAdapters/RecaudoPrisma
 import { EventPrismaAdapter } from '../infrastructure/DbAdapters/EventPrismaAdapter';
 import { DocumentPrismaAdapter } from '../infrastructure/DbAdapters/DocumentPrismaAdapter';
 import { AuditLogPrismaAdapter } from '../infrastructure/DbAdapters/AuditLogPrismaAdapter';
+import { BannerPrismaAdapter } from '../infrastructure/DbAdapters/BannerPrismaAdapter';
 import { IUserDataSource } from '../domain/interfaces/IUserDataSource';
 import { ICategoryDataSource } from '../domain/interfaces/ICategoryDataSource';
 import { IProductDataSource } from '../domain/interfaces/IProductDataSource';
@@ -35,6 +37,7 @@ import { IRecaudoDataSource } from '../domain/interfaces/IRecaudoDataSource';
 import { IEventDataSource } from '../domain/interfaces/IEventDataSource';
 import { IDocumentDataSource } from '../domain/interfaces/IDocumentDataSource';
 import { IAuditLogDataSource } from '../domain/interfaces/IAuditLogDataSource';
+import { IBannerDataSource } from '../domain/interfaces/IBannerDataSource';
 import { getPrismaClient } from '../config/PrismaClient';
 
 export class ServiceProvider {
@@ -74,6 +77,10 @@ export class ServiceProvider {
 
   static getAuditDataSource(): IAuditLogDataSource {
     return new AuditLogPrismaAdapter();
+  }
+
+  static getBannerDataSource(): IBannerDataSource {
+    return new BannerPrismaAdapter();
   }
 
   static getAuthService(logger: Logger): AuthService {
@@ -145,6 +152,10 @@ export class ServiceProvider {
 
   static getAuditService(logger: Logger): AuditService {
     return new AuditService(logger, this.getAuditDataSource());
+  }
+
+  static getBannerService(logger: Logger): BannerService {
+    return new BannerService(logger, this.getBannerDataSource());
   }
 
   static getEmailService(logger: Logger): EmailService {
@@ -251,6 +262,10 @@ export const getAuditService = (logger: Logger): AuditService => {
   return ServiceProvider.getAuditService(logger);
 };
 
+export const getBannerService = (logger: Logger): BannerService => {
+  return ServiceProvider.getBannerService(logger);
+};
+
 export const getUserDataSource = (): IUserDataSource => {
   return ServiceProvider.getUserDataSource();
 };
@@ -285,4 +300,8 @@ export const getDocumentDataSource = (): IDocumentDataSource => {
 
 export const getAuditDataSource = (): IAuditLogDataSource => {
   return ServiceProvider.getAuditDataSource();
+};
+
+export const getBannerDataSource = (): IBannerDataSource => {
+  return ServiceProvider.getBannerDataSource();
 };

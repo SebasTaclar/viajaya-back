@@ -201,6 +201,19 @@ model AuditLog {
   @@map("audit_logs")
 }
 
+model Banner {
+  id        Int      @id @default(autoincrement())
+  name      String
+  content   Json
+  isActive  Boolean  @default(true) @map("is_active")
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([isActive], map: "idx_banners_is_active")
+  @@map("banners")
+}
+
 /// The underlying table does not contain a valid unique identifier and can therefore currently not be handled by Prisma Client.
 model base_clientes_esg {
   C_digo_Cliente               String? @map("Código Cliente")

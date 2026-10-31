@@ -669,9 +669,128 @@ Authorization: Bearer {{adminToken}}
 GET {{baseUrl}}/v1/categories
 Authorization: Bearer {{adminToken}}
 
-### Obtener purchases
+### Obtener purchases (requiere token admin/superadmin)
 GET {{baseUrl}}/v1/purchases?page=1&limit=10
 Authorization: Bearer {{adminToken}}
+
+### Obtener purchases - Deberia fallar sin token (401)
+GET {{baseUrl}}/v1/purchases?page=1&limit=10
+
+### Obtener purchases - Deberia fallar con rol user (403)
+GET {{baseUrl}}/v1/purchases?page=1&limit=10
+Authorization: Bearer {{viajeroToken}}
+
+
+# ==========================================================
+# 9.05 BANNERS PUBLICITARIOS
+# ==========================================================
+# Modelo: Banner: name (identificador), content (JSON con al menos
+#   url obligatoria: { imageName, url, link, ... } - el front decide
+#   como dimensionarlo), isActive (default true), sortOrder (orden asc).
+# GET publico (/v1/banners) => solo isActive=true, orden sortOrder asc.
+# GET con ?all=true y por id => solo admin/superadmin (401/403).
+# POST/PUT/DELETE => solo admin/superadmin.
+
+### GET - Banners activos (publico, sin token)
+GET {{baseUrl}}/v1/banners
+
+### GET - Todos los banners incl. inactivos (admin) - Requiere token
+GET {{baseUrl}}/v1/banners?all=true
+Authorization: Bearer {{adminToken}}
+
+### GET - Todos los banners - Deberia fallar sin token (401)
+GET {{baseUrl}}/v1/banners?all=true
+
+### GET - Todos los banners - Deberia fallar con rol user (403)
+GET {{baseUrl}}/v1/banners?all=true
+Authorization: Bearer {{viajeroToken}}
+
+### GET - Banner por id (admin) - Requiere token
+# Cambiar {{bannerId}} por un id real (obtenido con ?all=true)
+GET {{baseUrl}}/v1/banners/{{bannerId}}
+Authorization: Bearer {{superadminToken}}
+
+### POST - Crear banner (admin) - Guardar el id devuelto en {{bannerId}}
+# @name createBanner
+POST {{baseUrl}}/v1/banners
+Content-Type: application/json
+Authorization: Bearer {{adminToken}}
+
+{
+  "name": "Banner Navidad 2026",
+  "content": {
+    "imageName": "navidad-2026.png",
+    "url": "https://pub-xxxx.r2.dev/banners/navidad-2026.png",
+    "link": "/ofertas/navidad"
+  },
+  "isActive": true,
+  "sortOrder": 1
+}
+
+### POST - Crear banner - Deberia fallar sin content.url (400)
+POST {{baseUrl}}/v1/banners
+Content-Type: application/json
+Authorization: Bearer {{adminToken}}
+
+{
+  "name": "Banner sin url",
+  "content": { "imageName": "x.png" }
+}
+
+### POST - Crear banner - Deberia fallar sin nombre (400)
+POST {{baseUrl}}/v1/banners
+Content-Type: application/json
+Authorization: Bearer {{adminToken}}
+
+{
+  "content": { "url": "https://pub-xxxx.r2.dev/banners/x.png" }
+}
+
+### POST - Crear banner - Deberia fallar sin token (401)
+POST {{baseUrl}}/v1/banners
+Content-Type: application/json
+
+{
+  "name": "Banner",
+  "content": { "url": "https://pub-xxxx.r2.dev/banners/x.png" }
+}
+
+### POST - Crear banner - Deberia fallar con rol user (403)
+POST {{baseUrl}}/v1/banners
+Content-Type: application/json
+Authorization: Bearer {{viajeroToken}}
+
+{
+  "name": "Banner",
+  "content": { "url": "https://pub-xxxx.r2.dev/banners/x.png" }
+}
+
+### PUT - Actualizar banner (ocultar cambiando isActive a false)
+PUT {{baseUrl}}/v1/banners/{{bannerId}}
+Content-Type: application/json
+Authorization: Bearer {{adminToken}}
+
+{
+  "isActive": false,
+  "sortOrder": 2
+}
+
+### PUT - Actualizar banner - Deberia fallar sin id (400)
+PUT {{baseUrl}}/v1/banners
+Content-Type: application/json
+Authorization: Bearer {{adminToken}}
+
+{
+  "isActive": true
+}
+
+### DELETE - Eliminar banner (admin)
+DELETE {{baseUrl}}/v1/banners/{{bannerId}}
+Authorization: Bearer {{adminToken}}
+
+### DELETE - Eliminar banner - Deberia fallar con rol user (403)
+DELETE {{baseUrl}}/v1/banners/1
+Authorization: Bearer {{viajeroToken}}
 
 
 # ==========================================================
