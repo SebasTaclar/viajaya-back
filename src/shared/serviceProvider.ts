@@ -14,6 +14,7 @@ import { BannerService } from '../application/services/BannerService';
 import { PendingBalanceReminderService } from '../application/services/PendingBalanceReminderService';
 import { PasswordNotifierService } from '../application/services/PasswordNotifierService';
 import { MercadoPagoService } from '../infrastructure/services/MercadoPagoService';
+import { WompiService } from '../infrastructure/services/WompiService';
 import { EmailService } from '../infrastructure/services/EmailService';
 import { CloudflareR2Service } from '../infrastructure/services/CloudflareR2Service';
 import { FileStorageService } from '../infrastructure/services/FileStorageService';
@@ -118,8 +119,25 @@ export class ServiceProvider {
   }
 
   static getCleanupService(logger: Logger): CleanupService {
-    const mercadoPagoService = this.getMercadoPagoService();
-    return new CleanupService(this.prismaClient, mercadoPagoService, logger);
+    let mercadoPagoService: MercadoPagoService | null = null;
+    try {
+      mercadoPagoService = this.getMercadoPagoService();
+    } catch (error) {
+      logger.logWarning('MercadoPago service not available, cleanup will skip MP purchases', {
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+
+    let wompiService: WompiService | null = null;
+    try {
+      wompiService = new WompiService();
+    } catch (error) {
+      logger.logWarning('Wompi service not available, cleanup will skip Wompi purchases', {
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+
+    return new CleanupService(this.prismaClient, mercadoPagoService, logger, wompiService);
   }
 
   static getClientService(logger: Logger): ClientService {

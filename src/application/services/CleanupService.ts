@@ -35,14 +35,26 @@ export interface PendingPurchase {
 
 export class CleanupService {
   private prisma: PrismaClient;
-  private mercadoPagoService: MercadoPagoService;
-  private wompiService: WompiService;
+  private mercadoPagoService: MercadoPagoService | null;
+  private wompiService: WompiService | null;
   private logger: Logger;
 
-  constructor(prisma: PrismaClient, mercadoPagoService: MercadoPagoService, logger: Logger) {
+  constructor(
+    prisma: PrismaClient,
+    mercadoPagoService: MercadoPagoService | null,
+    logger: Logger,
+    wompiService: WompiService | null = null
+  ) {
     this.prisma = prisma;
     this.mercadoPagoService = mercadoPagoService;
-    this.wompiService = new WompiService();
+    this.wompiService = wompiService;
+    if (!this.wompiService) {
+      try {
+        this.wompiService = new WompiService();
+      } catch {
+        this.wompiService = null;
+      }
+    }
     this.logger = logger;
   }
 
@@ -161,6 +173,12 @@ export class CleanupService {
   }
 
   private async processWompiPurchase(purchase: PendingPurchase): Promise<void> {
+    if (!this.wompiService) {
+      this.logger.logWarning('Wompi service not configured, skipping purchase', {
+        purchaseId: purchase.id,
+      });
+      return;
+    }
     try {
       this.logger.logInfo('Processing Wompi purchase', {
         purchaseId: purchase.id,
@@ -197,7 +215,7 @@ export class CleanupService {
           });
 
           try {
-            const wompiResponse = await this.wompiService.getTransactionStatus(
+            const wompiResponse = await this.wompiService!.getTransactionStatus(
               purchase.wompiTransactionId
             );
 
@@ -363,6 +381,12 @@ export class CleanupService {
   }
 
   private async processMercadoPagoPurchase(purchase: PendingPurchase): Promise<void> {
+    if (!this.mercadoPagoService) {
+      this.logger.logWarning('MercadoPago service not configured, skipping purchase', {
+        purchaseId: purchase.id,
+      });
+      return;
+    }
     try {
       this.logger.logInfo('Processing MercadoPago purchase', {
         purchaseId: purchase.id,
@@ -376,7 +400,7 @@ export class CleanupService {
       // Si tenemos el ID del pago de MercadoPago, consultamos directamente
       if (purchase.mercadopagoPaymentId) {
         try {
-          paymentStatus = await this.mercadoPagoService.getPaymentStatus(
+          paymentStatus = await this.mercadoPagoService!.getPaymentStatus(
             purchase.mercadopagoPaymentId
           );
           shouldUpdate = true;
